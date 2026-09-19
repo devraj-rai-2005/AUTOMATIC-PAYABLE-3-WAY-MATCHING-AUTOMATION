@@ -1,0 +1,332 @@
+{
+  "name": "3_AP_PO_GRN_Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "d64f9ebe-f755-4e80-9ddc-c49b4628cfa1",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -288,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  MAX(CASE WHEN sync_key = 'netsuite_po' THEN to_char(last_synced_at, 'YYYY-MM-DD HH24:MI:SS') END) AS po_watermark,\n  MAX(CASE WHEN sync_key = 'netsuite_grn' THEN to_char(last_synced_at, 'YYYY-MM-DD HH24:MI:SS') END) AS grn_watermark\nFROM ap_automation.sync_state;\n",
+        "options": {}
+      },
+      "id": "7a2f9e44-d414-416e-8ebd-b208fdc5f8e9",
+      "name": "Get Sync Watermark",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        32,
+        192
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH v AS (\n  INSERT INTO ap_automation.vendors (erp_vendor_id, legal_name, normalized_name)\n  VALUES ($1, $2, lower(regexp_replace($2, '[^a-zA-Z0-9 ]', '', 'g')))\n  ON CONFLICT (erp_vendor_id) DO UPDATE SET legal_name = EXCLUDED.legal_name, updated_at = now()\n  RETURNING vendor_id\n)\nINSERT INTO ap_automation.purchase_orders (erp_po_id, po_number, vendor_id, status, currency, total_amount, last_modified_erp)\nSELECT $3, $4, v.vendor_id, $5, $6, $7::numeric, now()\nFROM v\nON CONFLICT (erp_po_id) DO UPDATE \nSET status = EXCLUDED.status, \n    total_amount = EXCLUDED.total_amount, \n    last_modified_erp = now()\nRETURNING po_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.entity, $json.entity_name || $json.entity, $json.id, $json.tranid, $json.status, $json.currency, $json.total] }}"
+        }
+      },
+      "id": "034c87f5-524a-4061-871a-0beeeb565b10",
+      "name": "Upsert POs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        736,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ap_automation.goods_receipts (erp_grn_id, po_id, received_date)\nSELECT $1, po_id, $2::date \nFROM ap_automation.purchase_orders \nWHERE erp_po_id = $3\nON CONFLICT (erp_grn_id) DO UPDATE \nSET received_date = EXCLUDED.received_date,\n    synced_at = now()\nRETURNING grn_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.trandate, $json.createdpo] }}"
+        }
+      },
+      "id": "f2d1a733-4535-42f2-8495-f6f620aad032",
+      "name": "Upsert GRNs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        736,
+        368
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "03f15089-6af0-4401-ba4a-9992c0ffe02e",
+      "name": "Wait Both Branches",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1136,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ap_automation.sync_state \nSET last_synced_at = now() \nWHERE sync_key IN ('netsuite_po','netsuite_grn');",
+        "options": {}
+      },
+      "id": "d7f71574-1c0c-4e76-a3d0-7827885107d4",
+      "name": "Advance Watermark",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1376,
+        192
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  po.erp_po_id AS id,\n  po.po_number AS tranid,\n  v.legal_name AS entity,\n  po.status,\n  po.currency,\n  po.total_amount AS total,\n  po.last_modified_erp AS lastmodifieddate\nFROM ap_automation.purchase_orders po\nJOIN ap_automation.vendors v ON po.vendor_id = v.vendor_id\nWHERE po.last_modified_erp > $1::timestamp\n   OR po.synced_at > $1::timestamp;",
+        "options": {
+          "queryReplacement": "={{ [ $json.po_watermark ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        416,
+        64
+      ],
+      "id": "5ae97dbd-3005-43c5-afe3-92689530ec54",
+      "name": "Fetch PO",
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  grn.erp_grn_id AS id,\n  to_char(grn.received_date, 'YYYY-MM-DD') AS trandate,\n  po.erp_po_id AS createdpo\nFROM ap_automation.goods_receipts grn\nJOIN ap_automation.purchase_orders po ON grn.po_id = po.po_id\nWHERE grn.synced_at > $1::timestamp;",
+        "options": {
+          "queryReplacement": "={{ [ $('Get Sync Watermark').first().json.grn_watermark ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        416,
+        368
+      ],
+      "id": "663825d5-b357-4e68-8915-723a13163d78",
+      "name": "Fetch GRNs",
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 224,
+        "width": 384,
+        "color": "#370B1A"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -528,
+        128
+      ],
+      "typeVersion": 1,
+      "id": "a1a1b040-253b-4fd0-b24a-d25e0d9d10ce",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# WATERMARK \n# CHECKING",
+        "height": 304,
+        "width": 224,
+        "color": "#370633"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -48,
+        64
+      ],
+      "typeVersion": 1,
+      "id": "bb2b192f-39de-4c6b-b24b-e0b87d7dc830",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "height": 608,
+        "width": 576,
+        "color": "#1D0925"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        336,
+        -64
+      ],
+      "typeVersion": 1,
+      "id": "f5b2bd0e-1036-433b-b94e-76cf9ba843cf",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# VALIDATING WATERMARK",
+        "height": 304,
+        "width": 544,
+        "color": "#041825"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1040,
+        96
+      ],
+      "typeVersion": 1,
+      "id": "e294f3b9-2498-40db-8b43-70009af261a6",
+      "name": "Sticky Note3"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Sync Watermark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Sync Watermark": {
+      "main": [
+        [
+          {
+            "node": "Fetch PO",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch GRNs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert POs": {
+      "main": [
+        [
+          {
+            "node": "Wait Both Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert GRNs": {
+      "main": [
+        [
+          {
+            "node": "Wait Both Branches",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Wait Both Branches": {
+      "main": [
+        [
+          {
+            "node": "Advance Watermark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch PO": {
+      "main": [
+        [
+          {
+            "node": "Upsert POs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch GRNs": {
+      "main": [
+        [
+          {
+            "node": "Upsert GRNs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "c22d8979-51d1-47d0-9fa9-7a5da25ede6e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  },
+  "nodeGroups": [],
+  "id": "7LGK5GFjRxtxrJK6",
+  "tags": []
+}

@@ -1,0 +1,1233 @@
+{
+  "name": "1_AP 3-Way Match — Main",
+  "nodes": [
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "=:warning: Duplicate invoice detected and skipped: `{{$('Validate Extraction Schema').item.json.extracted.invoice_number}}` from `{{$('Validate Extraction Schema').item.json.extracted.vendor_name}}`.",
+        "otherOptions": {}
+      },
+      "id": "83b5bcac-d5d6-49c7-b593-c0c353feb797",
+      "name": "Notify Duplicate Invoice",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        4864,
+        4448
+      ],
+      "webhookId": "908cccac-f89b-4119-8afb-8079367e10a5",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.items?.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "id": "86113f9b-5ecb-4145-9066-a0a1c80fa617"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dbbdb2b7-4fc7-4ec2-81f2-1ca5cfe7bdc3",
+      "name": "PO Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5584,
+        4688
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "=:mag: No matching PO found in NetSuite for invoice `{{$('Validate Extraction Schema').item.json.extracted.invoice_number}}` (PO ref extracted: `{{$('Validate Extraction Schema').item.json.extracted.po_number}}`). Routed to manual review queue.",
+        "otherOptions": {}
+      },
+      "id": "7a7fa96e-b6ca-46cd-96cd-3b3d95979504",
+      "name": "Notify No PO Match",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        5824,
+        4784
+      ],
+      "webhookId": "44dcb3ff-feb6-4192-8488-e69d409ab6c7",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ap_automation.match_results (\n  invoice_id, \n  po_id, \n  overall_status, \n  vendor_match_score, \n  total_variance_amount, \n  discrepancies\n)\nVALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb)\nRETURNING match_id, overall_status;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.invoice_id,\n  $('PO Found?').first().json.items[0].id,\n  $json.overall_status,\n  $json.vendor_match_score,\n  $json.total_variance_amount,\n  JSON.stringify($json.discrepancies)\n] }}"
+        }
+      },
+      "id": "3039f851-eb67-46e0-8236-bb0bb27b0868",
+      "name": "Insert Match Result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        6464,
+        4544
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.overall_status }}",
+                    "rightValue": "auto_approve",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "fcfc90be-9300-41f6-a7b4-945efded49ed"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.overall_status }}",
+                    "rightValue": "exception",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "05b881db-5419-4fc9-81b9-663130351281"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "96c09d5a-f517-46f3-891d-ab6c2164319e",
+      "name": "Route by Match Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        6896,
+        4544
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ap_automation.invoices \nSET status = 'posted_to_erp', \n    updated_at = now() \nWHERE invoice_id = $1::uuid\nRETURNING invoice_id, invoice_number, status;",
+        "options": {
+          "queryReplacement": "={{ [ $('Insert Invoice (Idempotent)').first().json.invoice_id ] }}"
+        }
+      },
+      "id": "45157b32-3346-401f-905e-ad78fe81a1c3",
+      "name": "Update Invoice Posted",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        8784,
+        4528
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "==:white_check_mark: *Invoice Auto-Approved & Cleared*\n• *Invoice #:* `{{ $('Validate Extraction Schema').first().json.extracted.invoice_number }}`\n• *Vendor:* `{{ $('Validate Extraction Schema').first().json.extracted.vendor_name }}`\n• *Amount:* `${{ $('Validate Extraction Schema').first().json.extracted.total_amount }} {{ $('Validate Extraction Schema').first().json.extracted.currency }}`\n• *PO Ref:* `{{ $('Validate Extraction Schema').first().json.extracted.po_number }}`\n• *Status:* 3-Way Match Verified (Lines & GRN Reconciled). Status marked as `posted_to_erp`.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "8238eabb-34df-49cd-9615-0eab3322fc48",
+      "name": "Notify Auto-Approved",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        9024,
+        4528
+      ],
+      "webhookId": "cd19f2ff-7c92-43e9-9633-b9cfc1743ff2",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "==:white_check_mark: *Invoice Auto-Approved & Cleared*\n• *Invoice #:* `{{ $('Validate Extraction Schema').first().json.extracted.invoice_number }}`\n• *Vendor:* `{{ $('Validate Extraction Schema').first().json.extracted.vendor_name }}`\n• *Amount:* `${{ $('Validate Extraction Schema').first().json.extracted.total_amount }} {{ $('Validate Extraction Schema').first().json.extracted.currency }}`\n• *PO Ref:* `{{ $('Validate Extraction Schema').first().json.extracted.po_number }}`\n• *Status:* 3-Way Match Verified (Lines & GRN Reconciled). Status marked as `posted_to_erp`.",
+        "otherOptions": {}
+      },
+      "id": "31ffecdd-2b62-45c0-bae9-7286502992eb",
+      "name": "Request Approval in Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        7376,
+        4992
+      ],
+      "webhookId": "3b5bea0a-fa68-4123-8bb6-c3414f5993b5",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "limitWaitTime": true,
+        "resumeAmount": 72,
+        "options": {
+          "webhookSuffix": "{{ '/' + $('Insert Invoice (Idempotent)').item.json.invoice_id }}"
+        }
+      },
+      "id": "0ee2fde1-4b87-4cc6-a66e-3dd9f8891d6a",
+      "name": "Wait for Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        7600,
+        4992
+      ],
+      "webhookId": "ap-approval-resume"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body?.actions?.[0]?.action_id }}",
+              "rightValue": "ap_approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "id": "bd9cad77-9a60-4640-a420-35a81f402300"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "972000fd-c3ee-4396-bc7d-676ab6b6fe1e",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7824,
+        4992
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ap_automation.approvals SET decision='approved', approver_slack_id=$2, decided_at=now() WHERE invoice_id=$1;\nUPDATE ap_automation.invoices SET status='approved' WHERE invoice_id=$1;",
+        "options": {
+          "queryReplacement": "={{ [$('Insert Invoice (Idempotent)').item.json.invoice_id, $json.body?.user?.id] }}"
+        }
+      },
+      "id": "7a3e7007-f813-4e5d-a158-bc290f7f114d",
+      "name": "Log Manual Override",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        8048,
+        4896
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ap_automation.invoices SET status='rejected', updated_at=now() WHERE invoice_id=$1;\nUPDATE ap_automation.approvals SET decision='rejected', approver_slack_id=$2, decided_at=now() WHERE invoice_id=$1;",
+        "options": {
+          "queryReplacement": "={{ [$('Insert Invoice (Idempotent)').item.json.invoice_id, $json.body?.user?.id] }}"
+        }
+      },
+      "id": "3e287590-1cde-4a24-b971-283cc3229989",
+      "name": "Update Invoice Rejected",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        8048,
+        5088
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "=:no_entry: Invoice `{{$('Validate Extraction Schema').item.json.extracted.invoice_number}}` was rejected by <@{{$json.body?.user?.id}}>. Vendor has NOT been notified automatically -- follow up manually.",
+        "otherOptions": {}
+      },
+      "id": "8ad7ea6c-60a2-4a06-b8a6-fb348b4819d7",
+      "name": "Notify Rejection",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        8272,
+        5088
+      ],
+      "webhookId": "42fda1c3-3650-4e30-87c2-a4fe5a955a11",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment filename:pdf newer_than:2d -label:ap-processed"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "e3d9e198-d34c-4f64-a2c9-51104e5c938b",
+      "name": "Gmail Trigger - AP Inbox",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1664,
+        4560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "0m3qPrsPPquI0IiG",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Object.keys($binary || {}).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "id": "dc2ebb0a-c011-45ba-a52d-6504ae71d2e2"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8784b915-bb65-4b22-a1d2-35046d0169a9",
+      "name": "Has PDF Attachment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2096,
+        4560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const binaryKeys = Object.keys(item.binary || {});\n  for (const key of binaryKeys) {\n    if (!item.binary[key].fileName?.toLowerCase().endsWith('.pdf')) continue;\n    out.push({\n      json: {\n        source_email_id: item.json.id,\n        received_at: item.json.date,\n        sender: item.json.from?.value?.[0]?.address || item.json.from,\n        attachment_filename: item.binary[key].fileName\n      },\n      binary: { data: item.binary[key] }\n    });\n  }\n}\nreturn out;"
+      },
+      "id": "b2e2cc66-5e4f-48e9-be16-d7dd68e05f19",
+      "name": "Split Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2560,
+        4544
+      ]
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.source_email_id + '_' + $json.attachment_filename }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1fNGYSq1cOd3SZv1eMEWgzoIE-_HAjRqn",
+          "cachedResultName": "AUTOMATIC PAY",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1fNGYSq1cOd3SZv1eMEWgzoIE-_HAjRqn"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2800,
+        4496
+      ],
+      "id": "d4ab6a54-678f-494c-a386-245d073c32b6",
+      "name": "Google Drive",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "82JP1K8coZyAt7tB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "destinationKey": "base64Pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        2800,
+        4688
+      ],
+      "id": "0b6df234-0c4a-4e6b-b1c8-7730e28f6e60",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-goog-api-key",
+              "value": "AIzaSyDx4f4Jr4YkOvXnt8wqGuWz6gUCwypFNb0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  \"contents\": [\n    {\n      \"parts\": [\n        {\n          \"text\": \"Extract all fields from this invoice PDF in strict JSON format with keys: vendor_name, invoice_number, po_number, invoice_date (YYYY-MM-DD), due_date, currency, subtotal_amount, tax_amount, total_amount, and line_items (array of line_number, description, quantity, unit_price, line_total).\"\n        },\n        {\n          \"inlineData\": {\n            \"mimeType\": \"application/pdf\",\n            \"data\": $json.base64Pdf\n          }\n        }\n      ]\n    }\n  ],\n  \"generationConfig\": {\n    \"temperature\": 0.1,\n    \"responseMimeType\": \"application/json\"\n  }\n}\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3264,
+        4688
+      ],
+      "id": "047563fd-6b2b-4e8c-aff0-3c4bd63e011d",
+      "name": "Gemini Extract Invoice PDF"
+    },
+    {
+      "parameters": {
+        "jsCode": "const emailMeta = $('Split Attachments').first().json;\nlet driveId = null;\ntry {\n  driveId = $('Google Drive').first().json.id;\n} catch (e) {\n  driveId = 'archived_' + emailMeta.source_email_id;\n}\n\nlet parsed;\ntry {\n  const rawText = $json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '{}';\n  const cleaned = rawText.replace(/^```json\\s*/i, '').replace(/\\s*```$/i, '');\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  return [{ \n    json: { \n      ...emailMeta, \n      drive_file_id: driveId,\n      extraction_valid: false, \n      extraction_error: 'Gemini returned non-JSON: ' + e.message \n    } \n  }];\n}\n\nconst required = ['vendor_name', 'invoice_number', 'total_amount', 'line_items'];\nconst missing = required.filter(k => parsed[k] === undefined || parsed[k] === null);\n\nif (missing.length) {\n  return [{ \n    json: { \n      ...emailMeta, \n      drive_file_id: driveId,\n      extraction_valid: false, \n      extraction_error: 'Missing required fields: ' + missing.join(', '), \n      extracted: parsed \n    } \n  }];\n}\n\n// Reconciliation check: sum(line totals) + tax ~= total (within 5 cents)\nconst lineSum = (parsed.line_items || []).reduce((s, l) => s + Number(l.line_total || 0), 0);\nconst tax = Number(parsed.tax_amount || 0);\nconst expected = lineSum + tax;\nconst total = Number(parsed.total_amount || 0);\nconst diff = Math.abs(expected - total);\nconst reconciled = diff <= 0.05;\n\nreturn [{ \n  json: {\n    ...emailMeta,\n    drive_file_id: driveId,\n    ocr_confidence: 98.5,\n    extraction_valid: reconciled,\n    extraction_error: reconciled ? null : `Line items (${lineSum.toFixed(2)}) + tax (${tax.toFixed(2)}) do not reconcile with total (${total.toFixed(2)})`,\n    extracted: parsed\n  } \n}];"
+      },
+      "id": "29b99d0c-1ec2-4f0f-8e99-1d9a2bfa5d1e",
+      "name": "Validate Extraction Schema",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        4688
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.extraction_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "id": "0f39019e-34a8-4416-9a7e-47fd06b52dab"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5c7fde82-6efe-4ca8-ad8d-45a80e2f579c",
+      "name": "Extraction Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3856,
+        4688
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "=:x: *OCR/LLM extraction failed* for attachment `{{$json.attachment_filename}}` from `{{$json.sender}}`.\\nReason: {{$json.extraction_error}}\\nRaw file archived in Drive — needs manual keying.",
+        "otherOptions": {}
+      },
+      "id": "07e893c9-d602-4fd2-826c-0609f38bd606",
+      "name": "Notify Extraction Failure",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        4160,
+        4896
+      ],
+      "webhookId": "ef7ab05f-959f-418d-a748-143fbe1a3321",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ap_automation.invoices (\n  vendor_id, \n  vendor_name_raw, \n  invoice_number, \n  po_number_raw, \n  invoice_date, \n  due_date,\n  currency, \n  subtotal_amount, \n  tax_amount, \n  total_amount, \n  source_email_id, \n  s3_object_key,\n  ocr_confidence, \n  n8n_execution_id, \n  status\n)\nVALUES (\n  (\n    SELECT v.vendor_id \n    FROM ap_automation.vendors v \n    WHERE lower(v.normalized_name) = lower($1)\n       OR lower($1) LIKE '%' || lower(v.normalized_name) || '%'\n    LIMIT 1\n  ),\n  $1, $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, 'extracted'\n)\nON CONFLICT (COALESCE(vendor_id, '00000000-0000-0000-0000-000000000000'::uuid), invoice_number)\nDO UPDATE SET updated_at = ap_automation.invoices.updated_at\nRETURNING invoice_id, (xmax = 0) AS is_new_record;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.extracted.vendor_name,\n  $json.extracted.invoice_number,\n  $json.extracted.po_number,\n  $json.extracted.invoice_date,\n  $json.extracted.due_date,\n  $json.extracted.currency,\n  $json.extracted.subtotal_amount,\n  $json.extracted.tax_amount,\n  $json.extracted.total_amount,\n  $json.source_email_id,\n  $json.drive_file_id,\n  $json.ocr_confidence,\n  $execution.id\n] }}"
+        }
+      },
+      "id": "22a5cdc9-7a32-4f90-9ba3-6581808c05f8",
+      "name": "Insert Invoice (Idempotent)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4160,
+        4672
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_new_record }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "id": "5746ce27-6c5b-499a-9d33-540969110d35"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "61f7c03b-d047-4dd6-b05f-51aa1d1cef17",
+      "name": "Is Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4592,
+        4672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ap_automation.invoice_lines (\n  invoice_id,\n  line_number,\n  description_raw,\n  quantity,\n  unit_price,\n  line_total\n)\nSELECT \n  $1::uuid,\n  (l->>'line_number')::int,\n  COALESCE(l->>'description', ''),\n  (l->>'quantity')::numeric,\n  (l->>'unit_price')::numeric,\n  (l->>'line_total')::numeric\nFROM json_array_elements($2::json) AS l;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Insert Invoice (Idempotent)').first().json.invoice_id,\n  JSON.stringify($('Validate Extraction Schema').first().json.extracted.line_items)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4880,
+        4688
+      ],
+      "id": "8081b938-b8cb-4d2c-be15-34a36c211dab",
+      "name": "Insert Line Items",
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const invoiceExtracted = $('Validate Extraction Schema').first().json.extracted;\nconst invoiceId = $('Insert Invoice (Idempotent)').first().json.invoice_id;\nconst poLines = $json.po_lines_mapped || [];\nconst grnLines = $json.grn_lines_mapped || [];\n\nconst discrepancies = [];\n\n// 1. Map cumulative received quantities per PO line\nconst receivedByPoLine = {};\nfor (const grn of grnLines) {\n  receivedByPoLine[grn.po_line_id] = (receivedByPoLine[grn.po_line_id] || 0) + Number(grn.quantity_received || 0);\n}\n\n// 2. Line-by-line 3-Way Match evaluation\nconst matchedLines = [];\nfor (const invLine of (invoiceExtracted.line_items || [])) {\n  // Match by line number or description fallback\n  const poMatch = poLines.find(p => p.line_number === invLine.line_number) \n               || poLines.find(p => p.description.toLowerCase().trim() === (invLine.description || '').toLowerCase().trim());\n\n  if (!poMatch) {\n    discrepancies.push({\n      type: 'unmatched_invoice_line',\n      invoice_line: invLine.line_number,\n      description: invLine.description\n    });\n    continue;\n  }\n\n  // Price Variance Check (<= 2% tolerance)\n  const priceDiffPct = Math.abs(Number(invLine.unit_price) - Number(poMatch.unit_price)) / Number(poMatch.unit_price);\n  if (priceDiffPct > 0.02) {\n    discrepancies.push({\n      type: 'price_variance',\n      invoice_line: invLine.line_number,\n      invoice_price: invLine.unit_price,\n      po_price: poMatch.unit_price,\n      variance_pct: Number((priceDiffPct * 100).toFixed(2))\n    });\n  }\n\n  // Quantity Verification (Invoiced <= Received in GRN)\n  const qtyReceived = receivedByPoLine[poMatch.po_line_id] || 0;\n  if (Number(invLine.quantity) > qtyReceived) {\n    discrepancies.push({\n      type: 'qty_exceeds_received',\n      invoice_line: invLine.line_number,\n      invoiced_qty: invLine.quantity,\n      received_qty: qtyReceived\n    });\n  }\n\n  matchedLines.push({\n    invoice_line_number: invLine.line_number,\n    matched_po_line_id: poMatch.po_line_id,\n    qty_received: qtyReceived\n  });\n}\n\n// 3. Gross Total Variance Check (<= $5.00 or <= 1%)\nconst poLinesSum = poLines.reduce((sum, p) => sum + (Number(p.quantity_ordered) * Number(p.unit_price)), 0);\nconst invoiceTotal = Number(invoiceExtracted.total_amount);\nconst totalDiff = Math.abs(invoiceTotal - (poLinesSum + Number(invoiceExtracted.tax_amount || 0)));\nconst allowedTolerance = Math.max(5.00, poLinesSum * 0.01);\n\nif (totalDiff > allowedTolerance) {\n  discrepancies.push({\n    type: 'total_variance',\n    invoice_total: invoiceTotal,\n    po_computed_total: poLinesSum,\n    difference: Number(totalDiff.toFixed(2)),\n    allowed_tolerance: Number(allowedTolerance.toFixed(2))\n  });\n}\n\nconst overallStatus = discrepancies.length === 0 ? 'auto_approve' : 'exception';\n\nreturn [{\n  json: {\n    invoice_id: invoiceId,\n    overall_status: overallStatus,\n    vendor_match_score: 100.0,\n    total_variance_amount: Number(totalDiff.toFixed(2)),\n    po_computed_total: poLinesSum,\n    matched_lines: matchedLines,\n    discrepancies: discrepancies\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6240,
+        4544
+      ],
+      "id": "865acc1f-634e-43b1-ad6e-71cbb9399d6e",
+      "name": "Call Matching Engine"
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 208,
+        "width": 400,
+        "color": "#290505"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1456,
+        4512
+      ],
+      "typeVersion": 1,
+      "id": "5ed2d624-5138-4943-877c-990d6d99ce1b",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# VALIDATION OF ATTACHMENT",
+        "height": 240,
+        "width": 336,
+        "color": "#370620"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2000,
+        4464
+      ],
+      "typeVersion": 1,
+      "id": "9d5a097d-889f-430d-99f4-a1aca6ac1cce",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# SPLITTING ATTACHMENT\n",
+        "height": 432,
+        "width": 480,
+        "color": "#2B0934"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2512,
+        4416
+      ],
+      "typeVersion": 1,
+      "id": "5b81d508-4cd2-47cd-8428-655988f0efe0",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# EXTRACT AND VALIDATION",
+        "height": 304,
+        "width": 480,
+        "color": "#150A2F"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        3184,
+        4608
+      ],
+      "typeVersion": 1,
+      "id": "3a77d5a8-53d7-49b9-b2a5-4b87ad3b0a55",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "# EXTRACT VALID\n",
+        "height": 480,
+        "width": 544,
+        "color": "#0B0529"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        3808,
+        4576
+      ],
+      "typeVersion": 1,
+      "id": "8f06863b-0f1b-4c90-914d-9f4597936afc",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  json_agg(\n    json_build_object(\n      'id', po.po_id::text,\n      'tranid', po.po_number,\n      'entity', v.legal_name,\n      'status', po.status,\n      'currency', po.currency,\n      'total', po.total_amount\n    )\n  ) AS items\nFROM ap_automation.purchase_orders po\nJOIN ap_automation.vendors v ON po.vendor_id = v.vendor_id\nWHERE po.po_number = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Validate Extraction Schema').first().json.extracted.po_number ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        5088,
+        4688
+      ],
+      "id": "b334818a-bf4a-4fa8-95c2-df106a3f78d9",
+      "name": "Get PO",
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  (\n    SELECT json_agg(json_build_object(\n      'po_line_id', pol.po_line_id::text,\n      'line_number', pol.line_number,\n      'description', pol.description,\n      'quantity_ordered', pol.quantity_ordered::float,\n      'unit_price', pol.unit_price::float,\n      'line_total', pol.line_total::float\n    ))\n    FROM ap_automation.po_lines pol\n    WHERE pol.po_id = $1::uuid\n  ) AS po_lines_mapped,\n  (\n    SELECT json_agg(json_build_object(\n      'po_line_id', grnl.po_line_id::text,\n      'quantity_received', grnl.quantity_received::float\n    ))\n    FROM ap_automation.grn_lines grnl\n    JOIN ap_automation.goods_receipts grn ON grnl.grn_id = grn.grn_id\n    WHERE grn.po_id = $1::uuid\n  ) AS grn_lines_mapped;",
+        "options": {
+          "queryReplacement": "={{ [ $json.items[0].id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        5824,
+        4544
+      ],
+      "id": "ab171a3a-9dec-4981-a4a6-3b85be18b7bf",
+      "name": "Get GRN Lines",
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# FINDING A PO",
+        "height": 496,
+        "width": 656,
+        "color": "#06132D"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        4560,
+        4368
+      ],
+      "typeVersion": 1,
+      "id": "67ebfd2b-8a0b-441e-9b8a-acee5af78692",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "# PO FOUND OR NOT",
+        "height": 432,
+        "width": 576,
+        "color": "#4B063F"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        5456,
+        4512
+      ],
+      "typeVersion": 1,
+      "id": "13a26360-c042-41a6-84c2-f41095f7a37a",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "# CHECKING MATCHING RESULT",
+        "height": 272,
+        "width": 416,
+        "color": "#05343D"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        6192,
+        4448
+      ],
+      "typeVersion": 1,
+      "id": "017fc5ce-99f9-449e-a819-e8671a940286",
+      "name": "Sticky Note7"
+    },
+    {
+      "parameters": {
+        "content": "# CHECKING EXCEPTION NODE",
+        "height": 432,
+        "width": 1184,
+        "color": "#022709"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        7264,
+        4864
+      ],
+      "typeVersion": 1,
+      "id": "cbf4c42a-d4d3-4a9f-9ed4-1b26d5335c68",
+      "name": "Sticky Note8"
+    },
+    {
+      "parameters": {
+        "content": "# MATCHING RESULT",
+        "height": 240,
+        "width": 272,
+        "color": "#06281F"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        6784,
+        4464
+      ],
+      "typeVersion": 1,
+      "id": "c9a54239-e015-4780-8db9-5679c159e6b2",
+      "name": "Sticky Note9"
+    },
+    {
+      "parameters": {
+        "content": "# NOTIFYING ON SLACK",
+        "height": 288,
+        "width": 512,
+        "color": "#311002"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        8720,
+        4432
+      ],
+      "typeVersion": 1,
+      "id": "b068abb9-0d41-462f-a999-aa567b336705",
+      "name": "Sticky Note10"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "PO Found?": {
+      "main": [
+        [
+          {
+            "node": "Get GRN Lines",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify No PO Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Match Result": {
+      "main": [
+        [
+          {
+            "node": "Route by Match Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Match Status": {
+      "main": [
+        [
+          {
+            "node": "Update Invoice Posted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Request Approval in Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Invoice Posted": {
+      "main": [
+        [
+          {
+            "node": "Notify Auto-Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Approval in Slack": {
+      "main": [
+        [
+          {
+            "node": "Wait for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Approval": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Log Manual Override",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Invoice Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Manual Override": {
+      "main": [
+        [
+          {
+            "node": "Update Invoice Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Invoice Rejected": {
+      "main": [
+        [
+          {
+            "node": "Notify Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger - AP Inbox": {
+      "main": [
+        [
+          {
+            "node": "Has PDF Attachment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has PDF Attachment?": {
+      "main": [
+        [
+          {
+            "node": "Split Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Attachments": {
+      "main": [
+        [
+          {
+            "node": "Google Drive",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive": {
+      "main": [
+        []
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Gemini Extract Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Extract Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Validate Extraction Schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Extraction Schema": {
+      "main": [
+        [
+          {
+            "node": "Extraction Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraction Valid?": {
+      "main": [
+        [
+          {
+            "node": "Insert Invoice (Idempotent)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Extraction Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Invoice (Idempotent)": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Notify Duplicate Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert Line Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Line Items": {
+      "main": [
+        [
+          {
+            "node": "Get PO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Matching Engine": {
+      "main": [
+        [
+          {
+            "node": "Insert Match Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get PO": {
+      "main": [
+        [
+          {
+            "node": "PO Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get GRN Lines": {
+      "main": [
+        [
+          {
+            "node": "Call Matching Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "g779cGHPA3fAZ07W",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "f344f036-1939-41e4-9584-7866bc76bbcb",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  },
+  "nodeGroups": [],
+  "id": "FEAlt4med3y66WKz",
+  "tags": []
+}

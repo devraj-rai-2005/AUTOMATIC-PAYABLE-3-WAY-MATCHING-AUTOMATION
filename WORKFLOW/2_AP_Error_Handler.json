@@ -1,0 +1,177 @@
+{
+  "name": "2_AP_Error_Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a36c3ec9-4aa1-4b07-833c-caad51bf9877",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        96,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $json.execution;\nconst wf = $json.workflow;\nconst host = $env.WEBHOOK_URL || $env.N8N_HOST_URL || 'https://frostily-science-degrading.ngrok-free.dev';\n\nreturn [{\n  json: {\n    n8n_execution_id: e.id,\n    workflow_name: wf.name,\n    node_name: e.error?.node?.name || 'Unknown Node',\n    error_message: e.error?.message || 'Unknown error occurred',\n    error_stack: e.error?.stack || null,\n    execution_url: `${host}/workflow/${wf.id}/executions/${e.id}`\n  }\n}];"
+      },
+      "id": "e33ca890-29b4-4b8f-9ed0-17f27c264e31",
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ap_automation.error_log (n8n_execution_id, workflow_name, node_name, error_message, error_stack)\nVALUES ($1, $2, $3, $4, $5)\nRETURNING error_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.n8n_execution_id, $json.workflow_name, $json.node_name, $json.error_message, $json.error_stack] }}"
+        }
+      },
+      "id": "726b4b59-4b15-40dc-a87c-1fa63243e3f6",
+      "name": "Insert Error Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        592,
+        80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0XSQP2DV",
+          "mode": "id"
+        },
+        "text": "=:rotating_light: *AP Automation Failure Alert*\n• *Workflow:* `{{$json.workflow_name}}`\n• *Failing Node:* `{{$json.node_name}}`\n• *Error:* `{{$json.error_message}}`\n• *Execution Details:* <{{$json.execution_url}}|Click here to inspect execution>",
+        "otherOptions": {}
+      },
+      "id": "39b2cf82-e5a1-4f09-af5e-c61407b14be8",
+      "name": "Alert Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        880,
+        80
+      ],
+      "webhookId": "4074d342-b9b9-4e2b-a7da-6a6b1c076156",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 208,
+        "width": 352,
+        "color": "#390F1D"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -112,
+        16
+      ],
+      "typeVersion": 1,
+      "id": "611a7fbc-f17d-4423-9bd8-5a41c2b5bd9b",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# ERROR NODE\n",
+        "height": 256,
+        "width": 432,
+        "color": "#1D0628"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        304,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "e5a15ece-af51-47c5-b78e-85800c1a2600",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# SLACK ALERT",
+        "height": 256,
+        "width": 272,
+        "color": "#113246"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        816,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "15ee5598-4d79-486f-998e-1bdcecd1e21e",
+      "name": "Sticky Note2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error": {
+      "main": [
+        [
+          {
+            "node": "Insert Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Error Log": {
+      "main": [
+        [
+          {
+            "node": "Alert Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "4e54bf5c-9e11-4547-b98d-fe04fb5e2bce",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  },
+  "nodeGroups": [],
+  "id": "g779cGHPA3fAZ07W",
+  "tags": []
+}
